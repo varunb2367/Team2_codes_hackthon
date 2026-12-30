@@ -1,0 +1,5 @@
+.data/
+__pycache__/
+local.settings.json
+.venv/
+tests/
