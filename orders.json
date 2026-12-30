@@ -1,0 +1,12 @@
+{
+  "pipeline": "orders",
+  "connector": "csv",
+  "freshness_minutes": 60,
+  "rules": ["not_null:order_id", "unique:order_id", "non_negative:amount"],
+  "schema": {"columns": {
+    "order_id": {"type": "integer", "required": true},
+    "amount": {"type": "number", "required": true},
+    "order_date": {"type": "date", "required": true},
+    "note": {"type": "string", "required": false}
+  }}
+}
