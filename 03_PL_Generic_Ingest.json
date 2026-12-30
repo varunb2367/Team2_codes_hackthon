@@ -1,0 +1,123 @@
+{
+  "name": "PL_Generic_Ingest",
+  "properties": {
+    "description": "Reusable SQL Server adapter pipeline. Reads runtime config, validates it, copies data, executes metadata-defined DQ rules and emits run events.",
+    "parameters": {
+      "ConfigId": { "type": "Int" },
+      "Config": { "type": "Object" },
+      "RunId": { "type": "String" },
+      "ADFRunId": { "type": "String" }
+    },
+    "activities": [
+      {
+        "name": "Validate_Metadata",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [],
+        "policy": { "timeout": "0.00:02:00", "retry": 0, "retryIntervalInSeconds": 30, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_ValidatePipelineConfig]",
+          "storedProcedureParameters": {
+            "ConfigId": { "value": { "value": "@pipeline().parameters.ConfigId", "type": "Expression" }, "type": "Int64" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Start_Run",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [ { "activity": "Validate_Metadata", "dependencyConditions": [ "Succeeded" ] } ],
+        "policy": { "timeout": "0.00:02:00", "retry": 1, "retryIntervalInSeconds": 15, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_StartPipelineRun]",
+          "storedProcedureParameters": {
+            "ConfigId": { "value": { "value": "@pipeline().parameters.ConfigId", "type": "Expression" }, "type": "Int64" },
+            "ADFRunId": { "value": { "value": "@pipeline().parameters.ADFRunId", "type": "Expression" }, "type": "String" },
+            "RunId": { "value": { "value": "@pipeline().parameters.RunId", "type": "Expression" }, "type": "Guid" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Copy_SQLServer",
+        "type": "Copy",
+        "dependsOn": [ { "activity": "Start_Run", "dependencyConditions": [ "Succeeded" ] } ],
+        "policy": { "timeout": "0.02:00:00", "retry": 2, "retryIntervalInSeconds": 60, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "source": {
+            "type": "SqlServerSource",
+            "sqlReaderQuery": {
+              "value": "@if(not(empty(pipeline().parameters.Config.source.query)), pipeline().parameters.Config.source.query, concat('SELECT * FROM [', pipeline().parameters.Config.source.schema, '].[', pipeline().parameters.Config.source.object, ']'))",
+              "type": "Expression"
+            },
+            "queryTimeout": "02:00:00"
+          },
+          "sink": { "type": "SqlServerSink", "writeBatchSize": 10000, "writeBatchTimeout": "00:10:00", "sqlWriterUseTableLock": true },
+          "enableStaging": false,
+          "translator": { "type": "TabularTranslator", "typeConversion": true, "typeConversionSettings": { "allowDataTruncation": false, "treatBooleanAsNumber": false } }
+        },
+        "inputs": [ { "referenceName": "DS_SQLServer_Source", "type": "DatasetReference", "parameters": { "SchemaName": { "value": "@pipeline().parameters.Config.source.schema", "type": "Expression" }, "TableName": { "value": "@pipeline().parameters.Config.source.object", "type": "Expression" } } } ],
+        "outputs": [ { "referenceName": "DS_SQLServer_Target", "type": "DatasetReference", "parameters": { "SchemaName": { "value": "@pipeline().parameters.Config.destination.schema", "type": "Expression" }, "TableName": { "value": "@pipeline().parameters.Config.destination.object", "type": "Expression" } } } ]
+      },
+      {
+        "name": "Run_DQ_Rules",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [ { "activity": "Copy_SQLServer", "dependencyConditions": [ "Succeeded" ] } ],
+        "policy": { "timeout": "0.00:30:00", "retry": 0, "retryIntervalInSeconds": 30, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_RunDQRules]",
+          "storedProcedureParameters": {
+            "RunId": { "value": { "value": "@pipeline().parameters.RunId", "type": "Expression" }, "type": "Guid" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Mark_Succeeded",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [ { "activity": "Run_DQ_Rules", "dependencyConditions": [ "Succeeded" ] } ],
+        "policy": { "timeout": "0.00:02:00", "retry": 1, "retryIntervalInSeconds": 15, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_CompletePipelineRun]",
+          "storedProcedureParameters": {
+            "RunId": { "value": { "value": "@pipeline().parameters.RunId", "type": "Expression" }, "type": "Guid" },
+            "RunStatus": { "value": "SUCCEEDED", "type": "String" },
+            "RowsRead": { "value": { "value": "@activity('Copy_SQLServer').output.rowsRead", "type": "Expression" }, "type": "Int64" },
+            "RowsWritten": { "value": { "value": "@activity('Copy_SQLServer').output.rowsCopied", "type": "Expression" }, "type": "Int64" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Mark_DQ_Failed",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [ { "activity": "Run_DQ_Rules", "dependencyConditions": [ "Failed" ] } ],
+        "policy": { "timeout": "0.00:02:00", "retry": 1, "retryIntervalInSeconds": 15, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_CompletePipelineRun]",
+          "storedProcedureParameters": {
+            "RunId": { "value": { "value": "@pipeline().parameters.RunId", "type": "Expression" }, "type": "Guid" },
+            "RunStatus": { "value": "DQ_FAILED", "type": "String" },
+            "ErrorMessage": { "value": "Data quality validation failed. Review meta.DQResult.", "type": "String" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      },
+      {
+        "name": "Mark_Copy_Failed",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [ { "activity": "Copy_SQLServer", "dependencyConditions": [ "Failed" ] } ],
+        "policy": { "timeout": "0.00:02:00", "retry": 1, "retryIntervalInSeconds": 15, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "storedProcedureName": "[meta].[usp_CompletePipelineRun]",
+          "storedProcedureParameters": {
+            "RunId": { "value": { "value": "@pipeline().parameters.RunId", "type": "Expression" }, "type": "Guid" },
+            "RunStatus": { "value": "FAILED", "type": "String" },
+            "ErrorMessage": { "value": "Copy activity failed. Review ADF activity output.", "type": "String" }
+          }
+        },
+        "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" }
+      }
+    ],
+    "annotations": [ "metadata-driven-ingestion", "sqlserver-adapter", "data-quality" ]
+  }
+}

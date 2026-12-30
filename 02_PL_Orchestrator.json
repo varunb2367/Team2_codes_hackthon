@@ -1,0 +1,55 @@
+{
+  "name": "PL_Orchestrator",
+  "properties": {
+    "description": "Reads approved and enabled pipeline metadata for an environment and invokes the generic ingestion pipeline once per configuration.",
+    "parameters": {
+      "Environment": { "type": "String", "defaultValue": "DEV" }
+    },
+    "activities": [
+      {
+        "name": "Lookup_Runnable_Configs",
+        "type": "Lookup",
+        "dependsOn": [],
+        "policy": { "timeout": "0.00:05:00", "retry": 1, "retryIntervalInSeconds": 30, "secureOutput": false, "secureInput": false },
+        "typeProperties": {
+          "source": {
+            "type": "SqlServerSource",
+            "sqlReaderQuery": "SELECT ConfigId, PipelineKey, TenantKey, Environment, ConfigVersion, ConfigJson FROM meta.vw_RunnablePipelineConfig WHERE Environment = '@{pipeline().parameters.Environment}' ORDER BY TenantKey, PipelineKey;",
+            "queryTimeout": "00:05:00"
+          },
+          "dataset": { "referenceName": "DS_MetadataRepository", "type": "DatasetReference" },
+          "firstRowOnly": false
+        }
+      },
+      {
+        "name": "ForEach_Pipeline_Config",
+        "type": "ForEach",
+        "dependsOn": [ { "activity": "Lookup_Runnable_Configs", "dependencyConditions": [ "Succeeded" ] } ],
+        "typeProperties": {
+          "items": { "value": "@activity('Lookup_Runnable_Configs').output.value", "type": "Expression" },
+          "isSequential": false,
+          "batchCount": 5,
+          "activities": [
+            {
+              "name": "Execute_Generic_Ingestion",
+              "type": "ExecutePipeline",
+              "dependsOn": [],
+              "policy": { "secureInput": false },
+              "typeProperties": {
+                "pipeline": { "referenceName": "PL_Generic_Ingest", "type": "PipelineReference" },
+                "waitOnCompletion": true,
+                "parameters": {
+                  "ConfigId": { "value": "@item().ConfigId", "type": "Expression" },
+                  "Config": { "value": "@json(item().ConfigJson)", "type": "Expression" },
+                  "RunId": { "value": "@guid()", "type": "Expression" },
+                  "ADFRunId": { "value": "@pipeline().RunId", "type": "Expression" }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "annotations": [ "metadata-driven-ingestion", "orchestration" ]
+  }
+}

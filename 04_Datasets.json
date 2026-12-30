@@ -1,0 +1,44 @@
+[
+  {
+    "name": "DS_MetadataRepository",
+    "properties": {
+      "linkedServiceName": { "referenceName": "LS_MetadataRepository", "type": "LinkedServiceReference" },
+      "parameters": {},
+      "type": "SqlServerTable",
+      "schema": [],
+      "typeProperties": { "schema": "meta", "table": "PipelineConfig" }
+    }
+  },
+  {
+    "name": "DS_SQLServer_Source",
+    "properties": {
+      "linkedServiceName": { "referenceName": "LS_SQLSERVER_SOURCE", "type": "LinkedServiceReference" },
+      "parameters": {
+        "SchemaName": { "type": "String" },
+        "TableName": { "type": "String" }
+      },
+      "type": "SqlServerTable",
+      "schema": [],
+      "typeProperties": {
+        "schema": { "value": "@dataset().SchemaName", "type": "Expression" },
+        "table": { "value": "@dataset().TableName", "type": "Expression" }
+      }
+    }
+  },
+  {
+    "name": "DS_SQLServer_Target",
+    "properties": {
+      "linkedServiceName": { "referenceName": "LS_SQLSERVER_TARGET", "type": "LinkedServiceReference" },
+      "parameters": {
+        "SchemaName": { "type": "String" },
+        "TableName": { "type": "String" }
+      },
+      "type": "SqlServerTable",
+      "schema": [],
+      "typeProperties": {
+        "schema": { "value": "@dataset().SchemaName", "type": "Expression" },
+        "table": { "value": "@dataset().TableName", "type": "Expression" }
+      }
+    }
+  }
+]
